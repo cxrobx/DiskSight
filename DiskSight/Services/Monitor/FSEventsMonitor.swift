@@ -260,10 +260,26 @@ final class FSEventsMonitor: @unchecked Sendable {
                     try await repository.insertFilesBatch(upsertNodes)
                 }
 
-                if let sessionId {
+                if let sessionId, !directorySyncRoots.isEmpty {
+                    // mtime floor for the subtree reconciliations below. Resolved once
+                    // per batch rather than per root — it is the same value for all of
+                    // them and costs a DB read each time.
+                    //
+                    // These walks used to run unpruned (since: 0), so ONE directory
+                    // event re-enumerated every descendant of that directory from disk.
+                    // On a large tree (a DerivedData or node_modules directory being
+                    // written to) that pegged a core for as long as the writes lasted.
+                    // The sync root is still diffed in full — quickSync forces that for
+                    // its own root — and descendants touched since the last completed
+                    // scan are still diffed; only the untouched bulk is now pruned.
+                    let since = (try? repository.latestCompletedScanSession())?.completedAt ?? 0
                     let scanner = FileScanner(repository: repository)
                     for rootPath in minimalDirectoryRoots(from: directorySyncRoots) {
-                        await scanner.syncSubtree(rootURL: URL(fileURLWithPath: rootPath), sessionId: sessionId)
+                        await scanner.syncSubtree(
+                            rootURL: URL(fileURLWithPath: rootPath),
+                            sessionId: sessionId,
+                            since: since
+                        )
                         if let directoryNode = refreshedDirectoryNode(atPath: rootPath, resourceKeys: resourceKeys) {
                             try await repository.insertFilesBatch([directoryNode])
                         }

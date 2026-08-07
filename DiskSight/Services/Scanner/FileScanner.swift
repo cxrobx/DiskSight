@@ -40,9 +40,21 @@ struct FileScanner {
     /// Reconcile a changed directory subtree against disk state. This is used by
     /// FSEvents batches when a directory was replaced or rebuilt in place, which
     /// can leave stale descendants behind if we only upsert the directory row.
-    func syncSubtree(rootURL: URL, sessionId: Int64) async {
+    ///
+    /// `since` prunes descendants by mtime exactly as `quickSync` does. Pass the
+    /// last completed scan's timestamp: `rootURL` itself is always diffed in full
+    /// (quickSync forces `isChanged` for its own root), and anything modified
+    /// since that scan is diffed too, so a rebuilt-in-place tree still reconciles
+    /// — its new directories carry fresh mtimes, and directories that vanished are
+    /// caught by the parent's diff, which deletes recursively.
+    ///
+    /// `since: 0` (the default) forces a full unpruned walk of the whole subtree.
+    /// That was the old unconditional behaviour and it is very expensive: a single
+    /// directory event re-enumerated every descendant from disk. Only use it when
+    /// a complete rebuild is genuinely required.
+    func syncSubtree(rootURL: URL, sessionId: Int64, since: Double = 0) async {
         guard !repository.isManagedStoragePath(rootURL.path) else { return }
-        let stream = quickSync(rootURL: rootURL, since: 0, sessionId: sessionId)
+        let stream = quickSync(rootURL: rootURL, since: since, sessionId: sessionId)
         for await _ in stream {}
     }
 
@@ -70,8 +82,8 @@ struct FileScanner {
 
                     // DB-known child directories, keyed by parent. Loaded once on the
                     // first unchanged directory and drained as the walk consumes it.
-                    // Stays nil for callers that never take that branch — notably
-                    // syncSubtree, which passes since: 0 so every directory is "changed".
+                    // Stays nil for callers that never take that branch — notably any
+                    // caller passing since: 0, which makes every directory "changed".
                     var subdirsByParent: [String: [String]]?
 
                     let resourceKeys: Set<URLResourceKey> = [
