@@ -313,10 +313,21 @@ struct OverviewView: View {
         }
     }
 
+    /// Debounce window for live overview refreshes.
+    ///
+    /// refreshOverviewData() re-runs COUNT(*) and SUM(size) across every indexed
+    /// file, so each refresh costs roughly a fifth of a second on a large index.
+    /// At the old 400 ms a steady trickle of filesystem events kept a refresh
+    /// almost permanently in flight. 2.5 s coalesces a burst into one refresh and
+    /// still feels live. ContentView swaps the detail pane on section change, so
+    /// this view unmounts when Overview isn't showing and .onDisappear cancels
+    /// any pending work — background tabs cost nothing.
+    private static let liveRefreshDebounce: Duration = .milliseconds(2500)
+
     private func scheduleLiveRefresh() {
         liveRefreshTask?.cancel()
         liveRefreshTask = Task {
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(for: Self.liveRefreshDebounce)
             guard !Task.isCancelled else { return }
             loadDiskInfo()
             await appState.refreshOverviewData()

@@ -231,6 +231,22 @@ final class FSEventsMonitor: @unchecked Sendable {
                 return
             }
 
+            // Paths that actually changed the index — NOT the raw event keys.
+            // Events dropped during classification (symlinks, sockets and other
+            // non-regular entries, unreadable paths) changed nothing, so they must
+            // not drive an ancestor-size recompute or a downstream refresh.
+            //
+            // When a whole batch is dropped this way, bail out entirely. Previously
+            // every batch recomputed ancestor sizes from eventFlagsByPath.keys and
+            // fired batchProcessedSubject unconditionally, so a single filtered
+            // event still cost a DB write pass plus — via dataVersion — a full
+            // overview aggregate recompute (COUNT + SUM over every indexed file).
+            var changedPaths = Set(upsertNodes.map(\.path))
+            changedPaths.formUnion(deletePaths)
+            changedPaths.formUnion(recursiveDeletePaths)
+            changedPaths.formUnion(directorySyncRoots)
+            guard !changedPaths.isEmpty else { return }
+
             let hadDeletes = !recursiveDeletePaths.isEmpty || !deletePaths.isEmpty
             do {
                 // Batch DB operations (single DELETE query per 500 instead of N individual calls)
@@ -266,8 +282,10 @@ final class FSEventsMonitor: @unchecked Sendable {
                 return
             }
 
-            // Recalculate ancestor directory sizes for all affected paths
-            let affectedPaths = Set(eventFlagsByPath.keys).union(directorySyncRoots)
+            // Recalculate ancestor directory sizes for the paths that actually
+            // changed (see changedPaths above), not for every path the kernel
+            // happened to report.
+            let affectedPaths = changedPaths
             do {
                 try await repository.updateAncestorSizes(forPaths: affectedPaths)
                 try await repository.refreshRootDirectorySize()
