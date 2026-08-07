@@ -68,6 +68,12 @@ struct FileScanner {
                     var affectedPaths = Set<String>()
                     var dirCount = 0
 
+                    // DB-known child directories, keyed by parent. Loaded once on the
+                    // first unchanged directory and drained as the walk consumes it.
+                    // Stays nil for callers that never take that branch — notably
+                    // syncSubtree, which passes since: 0 so every directory is "changed".
+                    var subdirsByParent: [String: [String]]?
+
                     let resourceKeys: Set<URLResourceKey> = [
                         .fileSizeKey,
                         .totalFileAllocatedSizeKey,
@@ -225,18 +231,30 @@ struct FileScanner {
                             progress.currentPath = dirURL.lastPathComponent
                         } else {
                             // UNCHANGED DIRECTORY: recurse via DB-known subdirectories.
-                            // Verify each subdirectory still exists — catches bulk deletions
-                            // that happened while the app was closed and weren't replayed
-                            // by FSEvents (journal wrap). deleteFilesRecursive handles
-                            // cascading descendant cleanup.
-                            let subdirs = try repository.existingSubdirectoryPaths(parentPath: dirPath)
-                            for subdirPath in subdirs {
-                                if FileManager.default.fileExists(atPath: subdirPath) {
-                                    stack.append((URL(fileURLWithPath: subdirPath), false))
-                                } else {
-                                    deleteBatch.append(subdirPath)
-                                    affectedPaths.insert(subdirPath)
-                                }
+                            //
+                            // No per-child existence check here. Removing a subdirectory
+                            // bumps THIS directory's mtime, so any deletion after `since`
+                            // would have set isChanged above and been reconciled by the
+                            // changed branch's dbChildren/fsChildPaths diff. A deletion
+                            // before `since` was already recorded by that earlier scan —
+                            // `since` is the last COMPLETED scan, so an interrupted one
+                            // never advances it. The old stat-per-child could therefore
+                            // never observe anything new, and cost ~578k syscalls a sync.
+                            //
+                            // A path that somehow no longer exists still degrades safely:
+                            // it is walked next iteration with mtime 0, takes this same
+                            // branch, finds no children, and simply lingers in the index
+                            // until the next full rescan rather than breaking the walk.
+                            if subdirsByParent == nil {
+                                subdirsByParent = try repository.allSubdirectoryPathsByParent()
+                            }
+                            // removeValue frees each bucket as the walk consumes it, so the
+                            // map shrinks instead of holding every path for the whole sync.
+                            // Safe because symlinks are skipped above and every directory
+                            // has exactly one parent, so no path is visited twice.
+                            let knownSubdirs = subdirsByParent?.removeValue(forKey: dirPath) ?? []
+                            for subdirPath in knownSubdirs {
+                                stack.append((URL(fileURLWithPath: subdirPath), false))
                             }
                         }
 

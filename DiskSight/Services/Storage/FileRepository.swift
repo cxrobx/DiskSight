@@ -754,6 +754,31 @@ actor FileRepository {
         }
     }
 
+    /// Every directory path grouped by parent, fetched in ONE read transaction.
+    ///
+    /// quickSync's unchanged-directory branch needs the child directories of
+    /// every node it walks. Asking per directory (`existingSubdirectoryPaths`)
+    /// costs one read transaction each — ~578k transactions per sync on a
+    /// home-sized index, which is what made a "quick" sync take hours. A single
+    /// scan of the covering index `idx_files_parent_covering` replaces them all.
+    ///
+    /// Rows with a NULL `parent_path` (the scan root, gotcha #18) are skipped —
+    /// the root is seeded onto the traversal stack directly, never looked up here.
+    nonisolated func allSubdirectoryPathsByParent() throws -> [String: [String]] {
+        try database.dbPool.read { db in
+            var result: [String: [String]] = [:]
+            let cursor = try Row.fetchCursor(db, sql: """
+                SELECT parent_path, path FROM files WHERE is_directory = 1
+                """)
+            while let row = try cursor.next() {
+                guard let parentPath: String = row["parent_path"] else { continue }
+                let path: String = row["path"]
+                result[parentPath, default: []].append(path)
+            }
+            return result
+        }
+    }
+
     /// Recursively delete a directory and all its descendants from the DB.
     ///
     /// Uses a SARGABLE prefix range on the UNIQUE `path` index: descendants of
