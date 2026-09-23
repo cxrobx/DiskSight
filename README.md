@@ -43,3 +43,8 @@ Without it DiskSight still runs, and it tells you what it could not read instead
 | [docs/release-setup.md](docs/release-setup.md) | Signing, notarization and release |
 | [CHANGELOG.md](CHANGELOG.md) | Version history |
 | [docs/README.md](docs/README.md) | Architecture overview |
+
+## License
+
+DiskSight is free software under the [GNU GPL v3](LICENSE). You can build it, run it, change
+it and redistribute it under the same terms.
