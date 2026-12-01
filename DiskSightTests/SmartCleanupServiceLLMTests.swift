@@ -148,3 +148,15 @@ final class SmartCleanupServiceLLMTests: XCTestCase {
         XCTAssertTrue(allRecs.isEmpty, "Should not find directories from other sessions")
     }
 }
+
+final class ClaudeModelMigrationTests: XCTestCase {
+    func testSavedRetiredModelsMapToCurrentTier() {
+        XCTAssertEqual(AppState.currentClaudeModel(nil), "claude-sonnet-5-5")
+        XCTAssertEqual(AppState.currentClaudeModel(""), "claude-sonnet-5-5")
+        XCTAssertEqual(AppState.currentClaudeModel("claude-sonnet-4-6"), "claude-sonnet-5-5") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-haiku-4-5-20251001"), "claude-haiku-5-5") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-4-8"), "claude-opus-5-5") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-5-5"), "claude-opus-5-5")
+        XCTAssertEqual(AppState.currentClaudeModel("my-custom-model"), "my-custom-model")
+    }
+}

@@ -315,10 +315,20 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(selectedOllamaModel, forKey: "ollamaModel")
         }
     }
-    @Published var selectedClaudeModel: String = UserDefaults.standard.string(forKey: "claudeModel") ?? "claude-sonnet-4-6" {
+    @Published var selectedClaudeModel: String = AppState.currentClaudeModel(UserDefaults.standard.string(forKey: "claudeModel")) {
         didSet {
             UserDefaults.standard.set(selectedClaudeModel, forKey: "claudeModel")
         }
+    }
+
+    /// Maps a saved Claude model id to the current model for its tier, so a
+    /// choice saved before a model generation retired keeps working.
+    nonisolated static func currentClaudeModel(_ saved: String?) -> String {
+        guard let saved, !saved.isEmpty else { return "claude-sonnet-5-5" }
+        if saved.hasPrefix("claude-haiku-") && !saved.hasPrefix("claude-haiku-5-5") { return "claude-haiku-5-5" }
+        if saved.hasPrefix("claude-sonnet-") && !saved.hasPrefix("claude-sonnet-5-5") { return "claude-sonnet-5-5" }
+        if saved.hasPrefix("claude-opus-") && !saved.hasPrefix("claude-opus-5-5") { return "claude-opus-5-5" }
+        return saved
     }
 
     // MARK: - Database storage stats (Settings → Storage)
