@@ -12,7 +12,9 @@ set -euo pipefail
 #   ./scripts/release.sh --skip-notarize # skip notarization (local testing)
 #
 # Environment:
-#   NOTARY_PROFILE  keychain profile for notarytool (default: "DiskSight")
+#   NOTARY_PROFILE  keychain profile for notarytool (default: "DiskSight"). A locked
+#                   Mac hides it; scripts/notary.sh then uses the secrets
+#                   APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD.
 # ---------------------------------------------------------------------------
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -89,6 +91,17 @@ if [[ ! -f "$EXPORT_OPTIONS" ]]; then
 fi
 success "ExportOptions.plist found."
 
+if [[ "$SKIP_NOTARIZE" != true ]]; then
+    . "$SCRIPT_DIR/notary.sh"
+    TEAM_ID="$(/usr/libexec/PlistBuddy -c 'Print :teamID' "$EXPORT_OPTIONS" 2>/dev/null || true)"
+    if [[ -z "$TEAM_ID" ]] || ! notary_init "$NOTARY_PROFILE" "$TEAM_ID"; then
+        error "notarytool can't sign in with the keychain profile '$NOTARY_PROFILE' or the secrets"
+        error "APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD (team '${TEAM_ID:-missing from ExportOptions.plist}')."
+        exit 1
+    fi
+    success "Notarizing with $NOTARY_VIA."
+fi
+
 # -- Step 1: Read version from Xcode project --------------------------------
 info "Reading version from project.pbxproj..."
 
@@ -154,9 +167,7 @@ else
 
     ditto -c -k --keepParent "$APP_PATH" "$APP_ZIP"
 
-    xcrun notarytool submit "$APP_ZIP" \
-        --keychain-profile "$NOTARY_PROFILE" \
-        --wait
+    notary submit "$APP_ZIP" --wait
 
     xcrun stapler staple "$APP_PATH"
     success ".app notarized and stapled."
@@ -216,9 +227,7 @@ if [[ "$SKIP_NOTARIZE" == true ]]; then
 else
     info "Notarizing DMG..."
 
-    xcrun notarytool submit "$DMG_PATH" \
-        --keychain-profile "$NOTARY_PROFILE" \
-        --wait
+    notary submit "$DMG_PATH" --wait
 
     xcrun stapler staple "$DMG_PATH"
     success "DMG notarized and stapled."
