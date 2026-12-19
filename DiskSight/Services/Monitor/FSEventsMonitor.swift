@@ -30,6 +30,11 @@ final class FSEventsMonitor: @unchecked Sendable {
     /// Overlapping batches used to run their subtree walks and inserts in
     /// parallel during big installs (186% CPU, duplicated walks) (T714).
     private var batchInFlight = false
+    /// Keeps App Nap off while the stream runs. A napped app drains its FSEvents
+    /// queue late, the kernel drops events (UserDropped), and recovery costs a
+    /// whole-root sync — observed on 2026-12-19 as flags 0x3 at the home root
+    /// followed by a 208 s root sync (T714). Idle system sleep stays allowed.
+    private var napActivity: NSObjectProtocol?
     private var batchQueued = false
 
     /// Individual events for UI event log (collected/throttled by subscriber)
@@ -83,12 +88,22 @@ final class FSEventsMonitor: @unchecked Sendable {
         ) else { return }
 
         self.stream = stream
+        if napActivity == nil {
+            napActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Live disk-usage monitoring (FSEvents)"
+            )
+        }
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
         isRunning = true
     }
 
     func stop() {
+        if let napActivity {
+            ProcessInfo.processInfo.endActivity(napActivity)
+            self.napActivity = nil
+        }
         guard let stream = stream else { return }
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
@@ -103,6 +118,14 @@ final class FSEventsMonitor: @unchecked Sendable {
     }
 
     var running: Bool { isRunning }
+
+    /// Collection time of the newest applied live batch, or nil before one.
+    /// A recovery root sync after dropped events can prune by mtime against
+    /// this: every change before it was delivered and applied (T714).
+    var appliedBatchFloor: Double? {
+        lock.lock(); defer { lock.unlock() }
+        return lastAppliedBatchAt
+    }
 
     // MARK: - Event Processing
 

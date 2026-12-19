@@ -925,6 +925,17 @@ final class AppState: ObservableObject {
         pendingScanOwner = nil
         mcpActiveJobID = syncOwner
 
+        // A live-monitoring recovery (dropped events, root-level MustScanSubDirs)
+        // only needs changes since the last batch the monitor applied, not since
+        // the last full scan, which can be hours old (T714). Other triggers keep
+        // the scan floor.
+        let syncSince: Double = trigger == .monitorReplayGap
+            ? FSEventsMonitor.subtreeReconcileFloor(
+                lastCompletedScanAt: session.completedAt,
+                lastAppliedBatchAt: fsMonitor?.appliedBatchFloor
+            )
+            : (session.completedAt ?? 0)
+
         incrementalSyncTask = Task(priority: .low) {
             let scanner = FileScanner(repository: fileRepository)
             let rootURL = URL(fileURLWithPath: path)
@@ -933,7 +944,7 @@ final class AppState: ObservableObject {
             // Whole-root syncs are the most expensive thing the app does in the
             // background; log why each ran so a CPU burst can be attributed (T714).
             let syncStarted = Date()
-            logger.notice("Root sync started: \(String(describing: trigger), privacy: .public)\(syncOwner != nil ? " (MCP job)" : "", privacy: .public), fullWalk=\(fullWalk, privacy: .public)")
+            logger.notice("Root sync started: \(String(describing: trigger), privacy: .public)\(syncOwner != nil ? " (MCP job)" : "", privacy: .public), fullWalk=\(fullWalk, privacy: .public), floor \(Int(Date().timeIntervalSince1970 - syncSince), privacy: .public)s ago")
 
             if fullWalk {
                 // >7 day stale path — full walk (iterative DFS, no mtime pruning)
@@ -941,8 +952,7 @@ final class AppState: ObservableObject {
                 for await progress in stream { lastProgress = progress }
             } else {
                 // Normal path — fast quickSync with mtime pruning
-                let since = session.completedAt ?? 0
-                let stream = scanner.quickSync(rootURL: rootURL, since: since, sessionId: sessionId)
+                let stream = scanner.quickSync(rootURL: rootURL, since: syncSince, sessionId: sessionId)
                 for await progress in stream { lastProgress = progress }
             }
             logger.notice("Root sync finished: \(String(describing: trigger), privacy: .public), \(lastProgress?.filesScanned ?? 0, privacy: .public) files in \(Date().timeIntervalSince(syncStarted), format: .fixed(precision: 1), privacy: .public)s, cancelled=\(Task.isCancelled, privacy: .public)")
