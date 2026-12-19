@@ -30,10 +30,11 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", .upToNextMajor(from: "7.0.0")),
-        // Pinned to 0.10.2: it has the Server/StdioTransport/withMethodHandler
-        // API we use, but unlike 0.11.0+ its source does not use the Swift 6.2-only
-        // `withThrowingTaskGroup { }` shorthand, so it compiles on Swift 6.0.3.
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.10.2"),
+        // Pinned to 0.12.1: 0.10.2 no longer compiles on Swift 6.4 (strict-
+        // concurrency errors in NetworkTransport), and 1.0.0 needs macOS 15.
+        // The helper uses its own BlockingStdioTransport, not the SDK's
+        // StdioTransport, which busy-polls stdin (T714).
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
     ],
     targets: [
         // Shared read code — compiles the existing app source files in place.

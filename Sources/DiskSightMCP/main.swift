@@ -54,7 +54,7 @@ await server.withMethodHandler(CallTool.self) { params in
 
 Log.line("starting (db: \(databaseURL.path))")
 
-let transport = StdioTransport()
+let transport = BlockingStdioTransport()
 try await server.start(transport: transport)
 await server.waitUntilCompleted()
 
