@@ -763,6 +763,7 @@ final class AppState: ObservableObject {
                     let eventId = monitor.currentEventId
                     // Update in-memory session so handleBecameActive uses fresh event ID
                     self.lastScanSession?.lastFseventsId = Int64(eventId)
+                    Self.recordEventIdSaved()
                     Task { [weak self] in
                         guard let self else { return }
                         do {
@@ -805,12 +806,15 @@ final class AppState: ObservableObject {
             sinceId = UInt64(kFSEventStreamEventIdSinceNow)
         }
 
-        // Check for stale event ID: if scan completed >7 days ago, the FSEvents
-        // journal may have expired. Trigger a rescan instead of replaying from
-        // a potentially invalid event ID.
+        // Check for stale event ID: if neither a scan nor live monitoring has
+        // recorded a position in >7 days, the FSEvents journal may have expired.
+        // Trigger a rescan instead of replaying from a potentially invalid event ID.
         if let completedAt = lastScanSession?.completedAt {
-            let sevenDaysAgo = Date().timeIntervalSince1970 - (7 * 24 * 60 * 60)
-            if completedAt < sevenDaysAgo {
+            if Self.monitoringPositionIsStale(
+                completedAt: completedAt,
+                eventIdSavedAt: UserDefaults.standard.double(forKey: Self.eventIdSavedAtKey),
+                now: Date().timeIntervalSince1970
+            ) {
                 // Start monitoring from "now" to capture new changes while sync runs
                 monitor.start(path: path, sinceEventId: UInt64(kFSEventStreamEventIdSinceNow))
                 isMonitoring = true
@@ -863,7 +867,29 @@ final class AppState: ObservableObject {
             guard let monitor = fsMonitor, let session = lastScanSession, let sessionId = session.id else { return }
             let eventId = monitor.currentEventId
             fileRepository.updateEventIdSync(sessionId: sessionId, eventId: Int64(eventId))
+            Self.recordEventIdSaved()
         }
+    }
+
+    private static let eventIdSavedAtKey = "lastFseventsIdSavedAt"
+
+    nonisolated private static func recordEventIdSaved() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: eventIdSavedAtKey)
+    }
+
+    /// Whether the saved FSEvents position is too old to replay from. Keyed on
+    /// the newer of the last completed scan and the last time live monitoring
+    /// saved its event ID. completed_at alone used to stay fresh only because
+    /// rename events forced a whole-root resync every few minutes; with those
+    /// gone (T714) it would age past seven days on a long-running app and force
+    /// an unpruned full-volume walk at the next launch.
+    nonisolated static func monitoringPositionIsStale(
+        completedAt: Double,
+        eventIdSavedAt: Double,
+        now: Double,
+        maxAge: Double = 7 * 24 * 60 * 60
+    ) -> Bool {
+        max(completedAt, eventIdSavedAt) < now - maxAge
     }
 
     /// Trigger an incremental sync of the monitored path. Called when MustScanSubDirs

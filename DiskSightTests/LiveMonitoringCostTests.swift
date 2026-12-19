@@ -86,3 +86,24 @@ final class SubtreeReconcileFloorTests: XCTestCase {
         XCTAssertEqual(FSEventsMonitor.subtreeReconcileFloor(lastCompletedScanAt: 2_000, lastAppliedBatchAt: 2_050), 2_000)
     }
 }
+
+/// T714: the launch-time "journal too old" check must count live monitoring's
+/// own event-ID saves, not only the last full scan, or a long-running app
+/// forces an unpruned full-volume walk on its next launch.
+final class MonitoringPositionStalenessTests: XCTestCase {
+    private let day = 24.0 * 60 * 60
+    private let now = 10_000_000.0
+
+    func testRecentEventSaveKeepsOldScanFresh() {
+        XCTAssertFalse(AppState.monitoringPositionIsStale(completedAt: now - 30 * day, eventIdSavedAt: now - 60, now: now))
+    }
+
+    func testBothOldIsStale() {
+        XCTAssertTrue(AppState.monitoringPositionIsStale(completedAt: now - 30 * day, eventIdSavedAt: now - 8 * day, now: now))
+    }
+
+    func testNeverSavedFallsBackToScan() {
+        XCTAssertFalse(AppState.monitoringPositionIsStale(completedAt: now - 2 * day, eventIdSavedAt: 0, now: now))
+        XCTAssertTrue(AppState.monitoringPositionIsStale(completedAt: now - 8 * day, eventIdSavedAt: 0, now: now))
+    }
+}

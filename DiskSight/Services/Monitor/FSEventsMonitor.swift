@@ -25,6 +25,12 @@ final class FSEventsMonitor: @unchecked Sendable {
     /// and the debounce, so a change just before a batch was collected but
     /// delivered just after is still inside the next reconcile's window.
     static let reconcileFloorMargin: Double = 120
+    /// One batch applies at a time. Events that arrive meanwhile wait in
+    /// pendingEventFlags and go out as one coalesced batch when it finishes.
+    /// Overlapping batches used to run their subtree walks and inserts in
+    /// parallel during big installs (186% CPU, duplicated walks) (T714).
+    private var batchInFlight = false
+    private var batchQueued = false
 
     /// Individual events for UI event log (collected/throttled by subscriber)
     let eventSubject = PassthroughSubject<FSEventInfo, Never>()
@@ -188,8 +194,18 @@ final class FSEventsMonitor: @unchecked Sendable {
 
     private func processPendingEvents() {
         lock.lock()
+        if batchInFlight {
+            batchQueued = true
+            lock.unlock()
+            return
+        }
         let eventFlagsByPath = pendingEventFlags
+        guard !eventFlagsByPath.isEmpty else {
+            lock.unlock()
+            return
+        }
         pendingEventFlags.removeAll()
+        batchInFlight = true
         // A replay batch must not advance the reconcile floor: the changes it
         // carries are older than its collection time.
         let batchIsLive = historyDone
@@ -197,9 +213,8 @@ final class FSEventsMonitor: @unchecked Sendable {
         lock.unlock()
         let batchCollectedAt = Date().timeIntervalSince1970
 
-        guard !eventFlagsByPath.isEmpty else { return }
-
         Task {
+            defer { self.finishBatch() }
             let fm = FileManager.default
             var upsertNodes: [FileNode] = []
             var deletePaths: [String] = []
@@ -367,6 +382,17 @@ final class FSEventsMonitor: @unchecked Sendable {
 
             // Signal batch complete — AppState subscribes to this for cache invalidation
             batchProcessedSubject.send(eventFlagsByPath.count)
+        }
+    }
+
+    private func finishBatch() {
+        lock.lock()
+        batchInFlight = false
+        let rerun = batchQueued || !pendingEventFlags.isEmpty
+        batchQueued = false
+        lock.unlock()
+        if rerun {
+            DispatchQueue.main.async { [weak self] in self?.processPendingEvents() }
         }
     }
 
