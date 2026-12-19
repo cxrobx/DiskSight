@@ -1105,24 +1105,56 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Reload overview data in-place without clearing first (prevents blank frame flicker)
-    func refreshOverviewData() async {
+    /// Reload overview data in-place without clearing first (prevents blank frame flicker).
+    ///
+    /// The COUNT(*) and SUM(size) here scan every indexed file in the session
+    /// (4M+ rows, ~0.1 s warm, seconds when the page cache is cold). They used to
+    /// run synchronously on the main actor, and with FSEvents bumping
+    /// `dataVersion` every few seconds on a busy machine that kept the main thread
+    /// busy around the clock (T714). The reads now run off the main thread and the
+    /// call returns how long they took, so the caller can pace the next refresh.
+    @discardableResult
+    func refreshOverviewData() async -> Duration {
+        guard let session = lastScanSession, let sessionId = session.id else { return .zero }
+        let repo = fileRepository
+        let clock = ContinuousClock()
+        let start = clock.now
         do {
-            if let session = lastScanSession, let sessionId = session.id {
-                overviewFileCount = try fileRepository.fileCount(sessionId: sessionId)
-                overviewTotalSize = try fileRepository.totalSize(sessionId: sessionId)
-                if let root = try fileRepository.rootNodeConcurrent() {
-                    overviewTopFolders = visibleFileNodes(try fileRepository.childrenWithSizesConcurrent(ofPath: root.path))
+            let (count, size, folders) = try await Task.detached(priority: .utility) {
+                () throws -> (Int, Int64, [FileNode]) in
+                let count = try repo.fileCount(sessionId: sessionId)
+                let size = try repo.totalSize(sessionId: sessionId)
+                var folders: [FileNode] = []
+                if let root = try repo.rootNodeConcurrent() {
+                    folders = try repo.childrenWithSizesConcurrent(ofPath: root.path)
                         .filter { $0.isDirectory }
-                        .prefix(10)
-                        .map { $0 }
                 }
-            }
+                return (count, size, folders)
+            }.value
+            overviewFileCount = count
+            overviewTotalSize = size
+            overviewTopFolders = Array(visibleFileNodes(folders).prefix(10))
         } catch {
             #if DEBUG
             print("[AppState] refreshOverviewData error: \(error)")
             #endif
         }
+        return clock.now - start
+    }
+
+    /// How long to wait before the next live Overview refresh, given what the
+    /// last one cost. A fixed debounce can't bound the work: the refresh cost
+    /// grows with the index and with machine load, so on a busy Mac a refresh
+    /// every 2.5 s could take most of a core. Scaling the gap by `costMultiplier`
+    /// caps the refresh at roughly 1/costMultiplier of one core, between `floor`
+    /// and `ceiling`.
+    nonisolated static func overviewRefreshDelay(
+        lastDuration: Duration,
+        floor: Duration = .milliseconds(2500),
+        ceiling: Duration = .seconds(60),
+        costMultiplier: Int = 20
+    ) -> Duration {
+        min(max(lastDuration * costMultiplier, floor), ceiling)
     }
 
     func loadVisualizationRoot() async {

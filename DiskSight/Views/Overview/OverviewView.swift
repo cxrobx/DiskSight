@@ -1,9 +1,14 @@
 import SwiftUI
+import AppKit
 
 struct OverviewView: View {
     @EnvironmentObject var appState: AppState
     @State private var diskInfo: DiskInfo?
     @State private var liveRefreshTask: Task<Void, Never>?
+    /// What the last live refresh cost; paces the next one (see scheduleLiveRefresh).
+    @State private var lastRefreshCost: Duration = .zero
+    /// Data changed since the last refresh that hasn't been shown yet.
+    @State private var refreshPending = false
 
     private var topFolders: [FileNode] { appState.overviewTopFolders ?? [] }
     private var fileCount: Int { appState.overviewFileCount ?? 0 }
@@ -50,8 +55,13 @@ struct OverviewView: View {
         .onChange(of: appState.dataVersion) { _, _ in
             scheduleLiveRefresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeOcclusionStateNotification)) { _ in
+            // Catch up once a window is visible again after changes landed while hidden.
+            if refreshPending { scheduleLiveRefresh() }
+        }
         .onDisappear {
             liveRefreshTask?.cancel()
+            liveRefreshTask = nil
         }
     }
 
@@ -313,24 +323,49 @@ struct OverviewView: View {
         }
     }
 
-    /// Debounce window for live overview refreshes.
+    /// Live refresh pacing (T714).
     ///
-    /// refreshOverviewData() re-runs COUNT(*) and SUM(size) across every indexed
-    /// file, so each refresh costs roughly a fifth of a second on a large index.
-    /// At the old 400 ms a steady trickle of filesystem events kept a refresh
-    /// almost permanently in flight. 2.5 s coalesces a burst into one refresh and
-    /// still feels live. ContentView swaps the detail pane on section change, so
-    /// this view unmounts when Overview isn't showing and .onDisappear cancels
-    /// any pending work — background tabs cost nothing.
-    private static let liveRefreshDebounce: Duration = .milliseconds(2500)
+    /// Every FSEvents batch bumps `dataVersion`. On the Mac mini that is a batch
+    /// every few seconds, all day, and each refresh re-runs COUNT(*) and SUM(size)
+    /// over the whole index plus a volume-capacity query that fans out to
+    /// CacheDelete. The old code restarted a fixed 2.5 s debounce on every batch
+    /// and ran the queries on the main thread, which on 2026-12-19 was sampled
+    /// holding DiskSight at ~90% CPU for hours with nobody looking at the window.
+    ///
+    /// Now:
+    /// - it is a throttle, not a debounce: one refresh is pending at a time and
+    ///   later batches just mark it dirty, so a steady event stream can't keep
+    ///   it either starved or permanently in flight;
+    /// - the gap before the next refresh scales with what the last one cost
+    ///   (AppState.overviewRefreshDelay), which caps it at about 5% of a core;
+    /// - nothing runs while no DiskSight window is visible (hidden, minimized,
+    ///   covered, or the display asleep). The occlusion notification catches up
+    ///   once it is visible again.
+    private static var appIsVisible: Bool {
+        NSApp.occlusionState.contains(.visible)
+    }
 
     private func scheduleLiveRefresh() {
-        liveRefreshTask?.cancel()
+        refreshPending = true
+        guard liveRefreshTask == nil, Self.appIsVisible else { return }
+        let delay = AppState.overviewRefreshDelay(lastDuration: lastRefreshCost)
         liveRefreshTask = Task {
-            try? await Task.sleep(for: Self.liveRefreshDebounce)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
+            guard Self.appIsVisible else {
+                // Went hidden while waiting; the occlusion handler reschedules.
+                liveRefreshTask = nil
+                return
+            }
+            refreshPending = false
+            let clock = ContinuousClock()
+            let start = clock.now
             loadDiskInfo()
             await appState.refreshOverviewData()
+            lastRefreshCost = clock.now - start
+            guard !Task.isCancelled else { return }
+            liveRefreshTask = nil
+            if refreshPending { scheduleLiveRefresh() }
         }
     }
 

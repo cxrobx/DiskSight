@@ -14,6 +14,17 @@ final class FSEventsMonitor: @unchecked Sendable {
     private let lock = NSLock()
     private var isRunning = false
     private var monitoredPath: String?
+    /// True once the stream is delivering live events: immediately for a
+    /// since-now start, after kFSEventStreamEventFlagHistoryDone for a replay.
+    private var historyDone = false
+    /// Collection time of the newest live batch applied successfully. Subtree
+    /// reconciles prune descendants by mtime against this (less a margin), not
+    /// against the last full scan, which can be hours or days old (T714).
+    private var lastAppliedBatchAt: Double?
+    /// Slack under `lastAppliedBatchAt` that covers FSEvents delivery latency
+    /// and the debounce, so a change just before a batch was collected but
+    /// delivered just after is still inside the next reconcile's window.
+    static let reconcileFloorMargin: Double = 120
 
     /// Individual events for UI event log (collected/throttled by subscriber)
     let eventSubject = PassthroughSubject<FSEventInfo, Never>()
@@ -39,6 +50,10 @@ final class FSEventsMonitor: @unchecked Sendable {
         stop()
 
         monitoredPath = path
+        lock.lock()
+        historyDone = sinceEventId == FSEventStreamEventId(kFSEventStreamEventIdSinceNow)
+        lastAppliedBatchAt = nil
+        lock.unlock()
         // Watch only user-owned areas for a root ("/") scan so the kernel never
         // delivers the system-wide event firehose. Non-root scans watch directly.
         let watchRoots = IndexedPathRules.monitorWatchRoots(
@@ -86,6 +101,12 @@ final class FSEventsMonitor: @unchecked Sendable {
     // MARK: - Event Processing
 
     fileprivate func handleEvents(paths: [String], flags: [UInt32], ids: [UInt64]) {
+        if flags.contains(where: { $0 & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 }) {
+            lock.lock()
+            historyDone = true
+            lock.unlock()
+        }
+
         var filteredPaths: [String] = []
         var filteredFlags: [UInt32] = []
         var filteredIDs: [UInt64] = []
@@ -105,10 +126,16 @@ final class FSEventsMonitor: @unchecked Sendable {
 
         guard !filteredPaths.isEmpty else { return }
 
-        // Check for MustScanSubDirs — macOS can't guarantee individual events,
-        // so we need to trigger a full rescan instead of processing individual paths
-        for flag in filteredFlags {
-            if flag & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+        // MustScanSubDirs: macOS coalesced events under this path, so the
+        // subtree has to be reconciled from disk. Only a dropped-events batch or
+        // one at the monitored root needs the whole-root quickSync; anything
+        // deeper is reconciled as a subtree in processPendingEvents (T714: on a
+        // busy Mac a whole-root walk of millions of files every few minutes was
+        // DiskSight's steady background CPU burn).
+        for index in filteredFlags.indices {
+            let flag = filteredFlags[index]
+            guard flag & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 else { continue }
+            if Self.mustScanRequiresFullRescan(path: filteredPaths[index], flags: flag, monitoredPath: monitoredPath) {
                 issueSubject.send(
                     AppOperationMessage(
                         level: .warning,
@@ -120,6 +147,9 @@ final class FSEventsMonitor: @unchecked Sendable {
                 rescanSubject.send()
                 return
             }
+            // Treat it as a directory event so processPendingEvents reconciles the
+            // subtree if it exists, or deletes it recursively if it's gone.
+            filteredFlags[index] |= UInt32(kFSEventStreamEventFlagItemIsDir)
         }
 
         lock.lock()
@@ -160,7 +190,12 @@ final class FSEventsMonitor: @unchecked Sendable {
         lock.lock()
         let eventFlagsByPath = pendingEventFlags
         pendingEventFlags.removeAll()
+        // A replay batch must not advance the reconcile floor: the changes it
+        // carries are older than its collection time.
+        let batchIsLive = historyDone
+        let appliedFloor = lastAppliedBatchAt
         lock.unlock()
+        let batchCollectedAt = Date().timeIntervalSince1970
 
         guard !eventFlagsByPath.isEmpty else { return }
 
@@ -170,7 +205,6 @@ final class FSEventsMonitor: @unchecked Sendable {
             var deletePaths: [String] = []
             var recursiveDeletePaths: [String] = []
             var directorySyncRoots = Set<String>()
-            var requiresRescan = false
 
             let resourceKeys: Set<URLResourceKey> = [
                 .fileSizeKey, .totalFileAllocatedSizeKey, .isDirectoryKey, .isRegularFileKey,
@@ -178,11 +212,10 @@ final class FSEventsMonitor: @unchecked Sendable {
                 .creationDateKey, .typeIdentifierKey, .isSymbolicLinkKey
             ]
 
-            // Classify paths into upserts vs deletes. Directory rename events are
-            // escalated to quickSync because their descendants inherit new paths.
+            // Classify paths into upserts vs deletes. Directory events, renames
+            // included, are reconciled per subtree below.
             for (path, flags) in eventFlagsByPath {
                 let isDirectoryEvent = flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
-                let isRenameEvent = flags & UInt32(kFSEventStreamEventFlagItemRenamed) != 0
 
                 if fm.fileExists(atPath: path) {
                     let url = URL(fileURLWithPath: path)
@@ -192,11 +225,11 @@ final class FSEventsMonitor: @unchecked Sendable {
                     let isDirectory = values.isDirectory ?? false
                     if !isDirectory && values.isRegularFile != true { continue }
 
-                    if isRenameEvent && isDirectory {
-                        requiresRescan = true
-                        continue
-                    }
-
+                    // A directory renamed into place is reconciled like any other
+                    // directory event: its descendants are new to the index, so
+                    // quickSync walks them in full — exactly what the whole-root
+                    // rescan this used to trigger did for them, minus re-walking
+                    // the rest of the volume (T714).
                     if isDirectory {
                         directorySyncRoots.insert(path)
                         continue
@@ -216,19 +249,13 @@ final class FSEventsMonitor: @unchecked Sendable {
                     ))
                 } else {
                     if isDirectoryEvent {
+                        // Includes a directory renamed away: its old path and every
+                        // descendant go; the new path arrives as its own event.
                         recursiveDeletePaths.append(path)
-                        if isRenameEvent {
-                            requiresRescan = true
-                        }
                     } else {
                         deletePaths.append(path)
                     }
                 }
-            }
-
-            if requiresRescan {
-                rescanSubject.send()
-                return
             }
 
             // Paths that actually changed the index — NOT the raw event keys.
@@ -272,14 +299,22 @@ final class FSEventsMonitor: @unchecked Sendable {
                     // The sync root is still diffed in full — quickSync forces that for
                     // its own root — and descendants touched since the last completed
                     // scan are still diffed; only the untouched bulk is now pruned.
-                    let since = (try? repository.latestCompletedScanSession())?.completedAt ?? 0
+                    let since = Self.subtreeReconcileFloor(
+                        lastCompletedScanAt: (try? repository.latestCompletedScanSession())?.completedAt,
+                        lastAppliedBatchAt: appliedFloor
+                    )
                     let scanner = FileScanner(repository: repository)
                     for rootPath in minimalDirectoryRoots(from: directorySyncRoots) {
-                        await scanner.syncSubtree(
+                        let started = Date()
+                        let progress = await scanner.syncSubtree(
                             rootURL: URL(fileURLWithPath: rootPath),
                             sessionId: sessionId,
                             since: since
                         )
+                        let elapsed = Date().timeIntervalSince(started)
+                        if elapsed >= 1 {
+                            logger.notice("Subtree reconcile \(rootPath, privacy: .public): \(progress?.filesScanned ?? 0, privacy: .public) files in \(elapsed, format: .fixed(precision: 1), privacy: .public)s (floor \(Int(Date().timeIntervalSince1970 - since), privacy: .public)s ago)")
+                        }
                         if let directoryNode = refreshedDirectoryNode(atPath: rootPath, resourceKeys: resourceKeys) {
                             try await repository.insertFilesBatch([directoryNode])
                         }
@@ -296,6 +331,12 @@ final class FSEventsMonitor: @unchecked Sendable {
                     )
                 )
                 return
+            }
+
+            if batchIsLive {
+                lock.lock()
+                lastAppliedBatchAt = max(lastAppliedBatchAt ?? 0, batchCollectedAt)
+                lock.unlock()
             }
 
             // Recalculate ancestor directory sizes for the paths that actually
@@ -327,6 +368,29 @@ final class FSEventsMonitor: @unchecked Sendable {
             // Signal batch complete — AppState subscribes to this for cache invalidation
             batchProcessedSubject.send(eventFlagsByPath.count)
         }
+    }
+
+    /// mtime floor for a subtree reconcile: the newer of the last completed scan
+    /// and the last applied live batch (less `reconcileFloorMargin`). Changes
+    /// older than the last applied batch were delivered and applied by it or an
+    /// earlier batch, so re-walking them only burns CPU.
+    static func subtreeReconcileFloor(lastCompletedScanAt: Double?, lastAppliedBatchAt: Double?) -> Double {
+        let scanFloor = lastCompletedScanAt ?? 0
+        guard let applied = lastAppliedBatchAt else { return scanFloor }
+        return max(scanFloor, applied - reconcileFloorMargin)
+    }
+
+    /// Whether a MustScanSubDirs event needs the whole-root quickSync rather than
+    /// a reconcile of just its own subtree: when events were dropped (the path
+    /// says nothing about where), or the event is at or above the monitored root.
+    static func mustScanRequiresFullRescan(path: String, flags: UInt32, monitoredPath: String?) -> Bool {
+        let dropped = UInt32(kFSEventStreamEventFlagUserDropped) | UInt32(kFSEventStreamEventFlagKernelDropped)
+        if flags & dropped != 0 { return true }
+        guard let root = monitoredPath else { return true }
+        let normalizedPath = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        if normalizedPath == root || normalizedPath == "/" { return true }
+        let rootPrefix = root.hasSuffix("/") ? root : root + "/"
+        return !normalizedPath.hasPrefix(rootPrefix)
     }
 
     private func minimalDirectoryRoots(from paths: Set<String>) -> [String] {

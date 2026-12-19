@@ -10,6 +10,7 @@
 		0255C6E88B3E7BB8C68C5E51 /* FileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D098590F15DFE3A1DFFE3C1 /* FileRepository.swift */; };
 		15138C29AA451A279000A205 /* DiskSightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6826D15D1E8F1F0860879C1C /* DiskSightApp.swift */; };
 		1643CB98A6BCD392836CF593 /* ScanSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF54BC3C911EC85ADE7B78E3 /* ScanSession.swift */; };
+		A7140000000000000000B001 /* LiveMonitoringCostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7140000000000000000F001 /* LiveMonitoringCostTests.swift */; };
 		276AB21C5D3C91F1C5E772EE /* SyncCompletionGatingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780D1B5C81EB6ACB1D978A82 /* SyncCompletionGatingTests.swift */; };
 		27CA3BACF1C5C44D30B0584F /* OverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D904D1876A051306CEAC7D /* OverviewView.swift */; };
 		35D236AE9DF0F05795CAE6AE /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B59DBD89D7705FAF3DE048FD /* AppState.swift */; };
@@ -84,6 +85,7 @@
 		5D098590F15DFE3A1DFFE3C1 /* FileRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileRepository.swift; sourceTree = "<group>"; };
 		5F2DCEF68C808A7DEA667C11 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		6826D15D1E8F1F0860879C1C /* DiskSightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskSightApp.swift; sourceTree = "<group>"; };
+		A7140000000000000000F001 /* LiveMonitoringCostTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveMonitoringCostTests.swift; sourceTree = "<group>"; };
 		780D1B5C81EB6ACB1D978A82 /* SyncCompletionGatingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncCompletionGatingTests.swift; sourceTree = "<group>"; };
 		7E6D4D7A04627EA2E369663B /* DiskSight.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DiskSight.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A100000000000000000000B1 /* FileCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileCategory.swift; sourceTree = "<group>"; };
@@ -275,6 +277,7 @@
 			children = (
 				A20000000000000000000028 /* CSVExporterTests.swift */,
 				A2000000000000000000002A /* ManagedStorageExclusionTests.swift */,
+				A7140000000000000000F001 /* LiveMonitoringCostTests.swift */,
 				780D1B5C81EB6ACB1D978A82 /* SyncCompletionGatingTests.swift */,
 				A20000000000000000000022 /* SmartCleanupServiceLLMTests.swift */,
 			);
@@ -543,6 +546,7 @@
 			files = (
 				A20000000000000000000029 /* CSVExporterTests.swift in Sources */,
 				A2000000000000000000002B /* ManagedStorageExclusionTests.swift in Sources */,
+				A7140000000000000000B001 /* LiveMonitoringCostTests.swift in Sources */,
 				276AB21C5D3C91F1C5E772EE /* SyncCompletionGatingTests.swift in Sources */,
 				A20000000000000000000021 /* SmartCleanupServiceLLMTests.swift in Sources */,
 			);

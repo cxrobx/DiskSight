@@ -764,12 +764,26 @@ actor FileRepository {
     ///
     /// Rows with a NULL `parent_path` (the scan root, gotcha #18) are skipped —
     /// the root is seeded onto the traversal stack directly, never looked up here.
-    nonisolated func allSubdirectoryPathsByParent() throws -> [String: [String]] {
+    /// DB-known directories keyed by parent. `under` limits it to descendants of
+    /// that directory via a SARGABLE prefix range on the UNIQUE `path` index (see
+    /// deleteFilesRecursive). nil or "/" loads every directory in the index —
+    /// 700k+ rows and several seconds of CPU on a large index, which every
+    /// FSEvents subtree reconcile used to pay even for a one-file directory (T714).
+    nonisolated func allSubdirectoryPathsByParent(under root: String? = nil) throws -> [String: [String]] {
         try database.dbPool.read { db in
             var result: [String: [String]] = [:]
-            let cursor = try Row.fetchCursor(db, sql: """
-                SELECT parent_path, path FROM files WHERE is_directory = 1
-                """)
+            let cursor: RowCursor
+            if let root, root != "/" {
+                let base = root.hasSuffix("/") ? String(root.dropLast()) : root
+                cursor = try Row.fetchCursor(db, sql: """
+                    SELECT parent_path, path FROM files
+                    WHERE is_directory = 1 AND path >= ?1 || '/' AND path < ?1 || '0'
+                    """, arguments: [base])
+            } else {
+                cursor = try Row.fetchCursor(db, sql: """
+                    SELECT parent_path, path FROM files WHERE is_directory = 1
+                    """)
+            }
             while let row = try cursor.next() {
                 guard let parentPath: String = row["parent_path"] else { continue }
                 let path: String = row["path"]

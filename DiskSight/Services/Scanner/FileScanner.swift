@@ -52,10 +52,13 @@ struct FileScanner {
     /// That was the old unconditional behaviour and it is very expensive: a single
     /// directory event re-enumerated every descendant from disk. Only use it when
     /// a complete rebuild is genuinely required.
-    func syncSubtree(rootURL: URL, sessionId: Int64, since: Double = 0) async {
-        guard !repository.isManagedStoragePath(rootURL.path) else { return }
+    @discardableResult
+    func syncSubtree(rootURL: URL, sessionId: Int64, since: Double = 0) async -> ScanProgress? {
+        guard !repository.isManagedStoragePath(rootURL.path) else { return nil }
         let stream = quickSync(rootURL: rootURL, since: since, sessionId: sessionId)
-        for await _ in stream {}
+        var last: ScanProgress?
+        for await progress in stream { last = progress }
+        return last
     }
 
     private func shouldExcludeExternalVolume(
@@ -258,7 +261,7 @@ struct FileScanner {
                             // branch, finds no children, and simply lingers in the index
                             // until the next full rescan rather than breaking the walk.
                             if subdirsByParent == nil {
-                                subdirsByParent = try repository.allSubdirectoryPathsByParent()
+                                subdirsByParent = try repository.allSubdirectoryPathsByParent(under: rootURL.path)
                             }
                             // removeValue frees each bucket as the walk consumes it, so the
                             // map shrinks instead of holding every path for the whole sync.
