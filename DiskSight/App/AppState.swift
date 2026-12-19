@@ -930,6 +930,11 @@ final class AppState: ObservableObject {
             let rootURL = URL(fileURLWithPath: path)
             var lastProgress: ScanProgress?
 
+            // Whole-root syncs are the most expensive thing the app does in the
+            // background; log why each ran so a CPU burst can be attributed (T714).
+            let syncStarted = Date()
+            logger.notice("Root sync started: \(String(describing: trigger), privacy: .public)\(syncOwner != nil ? " (MCP job)" : "", privacy: .public), fullWalk=\(fullWalk, privacy: .public)")
+
             if fullWalk {
                 // >7 day stale path — full walk (iterative DFS, no mtime pruning)
                 let stream = scanner.incrementalScan(rootURL: rootURL, sessionId: sessionId)
@@ -940,6 +945,7 @@ final class AppState: ObservableObject {
                 let stream = scanner.quickSync(rootURL: rootURL, since: since, sessionId: sessionId)
                 for await progress in stream { lastProgress = progress }
             }
+            logger.notice("Root sync finished: \(String(describing: trigger), privacy: .public), \(lastProgress?.filesScanned ?? 0, privacy: .public) files in \(Date().timeIntervalSince(syncStarted), format: .fixed(precision: 1), privacy: .public)s, cancelled=\(Task.isCancelled, privacy: .public)")
 
             // Only mark session fresh if sync completed successfully
             let syncSuccess = Self.syncCompletedSuccessfully(

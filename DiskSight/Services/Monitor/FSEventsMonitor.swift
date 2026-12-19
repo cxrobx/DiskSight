@@ -142,6 +142,7 @@ final class FSEventsMonitor: @unchecked Sendable {
             let flag = filteredFlags[index]
             guard flag & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 else { continue }
             if Self.mustScanRequiresFullRescan(path: filteredPaths[index], flags: flag, monitoredPath: monitoredPath) {
+                logger.notice("MustScanSubDirs needs a root sync: \(filteredPaths[index], privacy: .public) flags=0x\(String(flag, radix: 16), privacy: .public)")
                 issueSubject.send(
                     AppOperationMessage(
                         level: .warning,
