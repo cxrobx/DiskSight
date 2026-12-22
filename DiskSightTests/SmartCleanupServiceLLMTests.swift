@@ -60,13 +60,16 @@ final class SmartCleanupServiceLLMTests: XCTestCase {
         let session = try await repository.createScanSession(rootPath: NSHomeDirectory())
         let sessionId = try XCTUnwrap(session.id)
 
-        // Insert a __pycache__ directory — should be matched by the SQL rule
-        let dirPath = NSHomeDirectory() + "/Projects/myapp/__pycache__"
+        // Insert a __pycache__ directory — should be matched by the SQL rule.
+        // It must exist on disk: a rule skips paths that are gone.
+        let projectPath = tempDirectory.appendingPathComponent("myapp", isDirectory: true).path
+        let dirPath = projectPath + "/__pycache__"
+        try FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true)
         let dir = FileNode(
             id: nil,
             path: dirPath,
             name: "__pycache__",
-            parentPath: NSHomeDirectory() + "/Projects/myapp",
+            parentPath: projectPath,
             size: 50_000,
             isDirectory: true,
             modifiedAt: nil,
