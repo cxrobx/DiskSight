@@ -321,14 +321,17 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Maps a saved Claude model id to the current model for its tier, so a
-    /// choice saved before a model generation retired keeps working.
+    /// Maps a saved Claude model id up to 5.5 to its alias, which the `claude`
+    /// CLI resolves to the newest release, so a choice saved before a model
+    /// generation retired keeps working. Newer and custom ids run as written.
     nonisolated static func currentClaudeModel(_ saved: String?) -> String {
-        guard let saved, !saved.isEmpty else { return "claude-sonnet-5-5" }
-        if saved.hasPrefix("claude-haiku-") && !saved.hasPrefix("claude-haiku-5-5") { return "claude-haiku-5-5" }
-        if saved.hasPrefix("claude-sonnet-") && !saved.hasPrefix("claude-sonnet-5-5") { return "claude-sonnet-5-5" }
-        if saved.hasPrefix("claude-opus-") && !saved.hasPrefix("claude-opus-5-5") { return "claude-opus-5-5" }
-        return saved
+        guard let saved, !saved.isEmpty else { return "sonnet" }
+        let parts = saved.split(separator: "-")
+        guard parts.count >= 3, parts[0] == "claude", ["haiku", "sonnet", "opus"].contains(parts[1]),
+              let major = Int(parts[2]) else { return saved }
+        // A longer number is a release date, not a minor version.
+        let minor = parts.count > 3 && parts[3].count <= 2 ? Int(parts[3]) ?? 0 : 0
+        return (major, minor) <= (5, 5) ? String(parts[1]) : saved
     }
 
     // MARK: - Database storage stats (Settings → Storage)

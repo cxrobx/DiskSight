@@ -143,7 +143,7 @@ struct SmartCleanupView: View {
                     Text("Claude (Headless)").font(.caption)
                     Button {
                         appState.cleanupLLMProvider = .claudeHeadless
-                        appState.selectedClaudeModel = "claude-haiku-5-5"
+                        appState.selectedClaudeModel = "haiku"
                     } label: {
                         if appState.cleanupLLMProvider == .claudeHeadless && appState.selectedClaudeModel.contains("haiku") {
                             Label("Haiku", systemImage: "checkmark")
@@ -153,7 +153,7 @@ struct SmartCleanupView: View {
                     }
                     Button {
                         appState.cleanupLLMProvider = .claudeHeadless
-                        appState.selectedClaudeModel = "claude-sonnet-5-5"
+                        appState.selectedClaudeModel = "sonnet"
                     } label: {
                         if appState.cleanupLLMProvider == .claudeHeadless && appState.selectedClaudeModel.contains("sonnet") {
                             Label("Sonnet", systemImage: "checkmark")
@@ -163,7 +163,7 @@ struct SmartCleanupView: View {
                     }
                     Button {
                         appState.cleanupLLMProvider = .claudeHeadless
-                        appState.selectedClaudeModel = "claude-opus-5-5"
+                        appState.selectedClaudeModel = "opus"
                     } label: {
                         if appState.cleanupLLMProvider == .claudeHeadless && appState.selectedClaudeModel.contains("opus") {
                             Label("Opus", systemImage: "checkmark")

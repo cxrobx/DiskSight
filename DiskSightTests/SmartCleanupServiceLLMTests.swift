@@ -151,12 +151,16 @@ final class SmartCleanupServiceLLMTests: XCTestCase {
 
 final class ClaudeModelMigrationTests: XCTestCase {
     func testSavedRetiredModelsMapToCurrentTier() {
-        XCTAssertEqual(AppState.currentClaudeModel(nil), "claude-sonnet-5-5")
-        XCTAssertEqual(AppState.currentClaudeModel(""), "claude-sonnet-5-5")
-        XCTAssertEqual(AppState.currentClaudeModel("claude-sonnet-4-6"), "claude-sonnet-5-5") // model-pin-ok: migration input
-        XCTAssertEqual(AppState.currentClaudeModel("claude-haiku-4-5-20251001"), "claude-haiku-5-5") // model-pin-ok: migration input
-        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-4-8"), "claude-opus-5-5") // model-pin-ok: migration input
-        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-5-5"), "claude-opus-5-5")
+        XCTAssertEqual(AppState.currentClaudeModel(nil), "sonnet")
+        XCTAssertEqual(AppState.currentClaudeModel(""), "sonnet")
+        XCTAssertEqual(AppState.currentClaudeModel("claude-sonnet-4-6"), "sonnet") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-haiku-4-5-20251001"), "haiku") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-4-8"), "opus") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-5-6"), "claude-opus-5-6")
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-5-10"), "claude-opus-5-10")
+        XCTAssertEqual(AppState.currentClaudeModel("claude-opus-5-5"), "opus")
+        XCTAssertEqual(AppState.currentClaudeModel("claude-sonnet-4-20250514"), "sonnet") // model-pin-ok: migration input
+        XCTAssertEqual(AppState.currentClaudeModel("haiku"), "haiku")
         XCTAssertEqual(AppState.currentClaudeModel("my-custom-model"), "my-custom-model")
     }
 }
