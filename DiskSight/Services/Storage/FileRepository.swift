@@ -14,7 +14,7 @@ actor FileRepository {
     }
 
     nonisolated func isManagedStoragePath(_ path: String) -> Bool {
-        Database.isManagedStoragePath(path, databaseURL: database.databaseURL)
+        database.isManagedStoragePath(path)
     }
 
     /// Bytes used on disk by the SQLite triplet (.sqlite + -wal + -shm).

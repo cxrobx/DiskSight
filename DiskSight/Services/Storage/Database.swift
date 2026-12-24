@@ -15,6 +15,9 @@ final class Database: Sendable {
     let databaseURL: URL
     let startupIssue: DatabaseStartupIssue?
     var storageDirectoryURL: URL { databaseURL.deletingLastPathComponent() }
+    /// Where the storage folder really is. It can be a link to another drive, and scans and
+    /// FSEvents report real paths. Resolved once: exclusion checks run for every scanned file.
+    let resolvedStorageDirectoryPath: String
 
     init(databaseURL: URL) throws {
         try Self.ensureParentDirectory(for: databaseURL)
@@ -23,12 +26,14 @@ final class Database: Sendable {
 
         self.dbPool = dbPool
         self.databaseURL = databaseURL
+        self.resolvedStorageDirectoryPath = Self.resolvedStoragePath(for: databaseURL)
         self.startupIssue = nil
     }
 
     private init(databaseURL: URL, dbPool: DatabasePool, startupIssue: DatabaseStartupIssue?) {
         self.dbPool = dbPool
         self.databaseURL = databaseURL
+        self.resolvedStorageDirectoryPath = Self.resolvedStoragePath(for: databaseURL)
         self.startupIssue = startupIssue
     }
 
@@ -55,6 +60,7 @@ final class Database: Sendable {
 
         self.dbPool = try DatabasePool(path: databaseURL.path, configuration: config)
         self.databaseURL = databaseURL
+        self.resolvedStorageDirectoryPath = Self.resolvedStoragePath(for: databaseURL)
         self.startupIssue = nil
     }
 
@@ -141,10 +147,15 @@ final class Database: Sendable {
         )
     }
 
-    static func isManagedStoragePath(_ path: String, databaseURL: URL) -> Bool {
+    private static func resolvedStoragePath(for databaseURL: URL) -> String {
+        databaseURL.deletingLastPathComponent().resolvingSymlinksInPath().path
+    }
+
+    func isManagedStoragePath(_ path: String) -> Bool {
         let normalizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
-        let storagePath = databaseURL.deletingLastPathComponent().standardizedFileURL.path
-        return normalizedPath == storagePath || normalizedPath.hasPrefix(storagePath + "/")
+        return [storageDirectoryURL.standardizedFileURL.path, resolvedStorageDirectoryPath].contains {
+            normalizedPath == $0 || normalizedPath.hasPrefix($0 + "/")
+        }
     }
 
     static func isLikelyPersistentStorageFailure(_ error: Error) -> Bool {

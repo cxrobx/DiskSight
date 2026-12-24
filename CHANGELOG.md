@@ -14,6 +14,7 @@ All notable changes to DiskSight are documented here.
 - **`install-release-local.sh` now signs with your Developer ID** (auto-detected; ad-hoc fallback) and bundles the `DiskSightMCP` helper. Because the TCC grant is keyed to the Team ID instead of the ad-hoc cdhash, **Full Disk Access survives every rebuild** — no more re-granting FDA after each local install.
 
 ### Fixed
+- **Storage folder on another drive** — when `~/Library/Application Support/DiskSight` is a link to another drive, scans and live monitoring of that drive now skip DiskSight's own database. Before, only the link's path was skipped, so DiskSight would index its own writes.
 - **Multi-hour scans** — recursive deletes used a non-sargable `substr()/length()` predicate that full-scanned the millions-row files table per deleted path (a full re-walk could peg a core for 7.5h without finishing). Replaced with a sargable prefix range on the `path` index (`SCAN files` → `SEARCH … USING INDEX`). An MCP `start_scan` also now preempts the launch-time auto-refresh instead of being blocked by it.
 
 ### Added (earlier in this cycle)

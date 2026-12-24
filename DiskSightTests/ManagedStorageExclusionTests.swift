@@ -57,6 +57,40 @@ final class ManagedStorageExclusionTests: XCTestCase {
         XCTAssertEqual(scannedFileCount, 1)
     }
 
+    func testScanSkipsStorageFolderThatIsALinkToAnotherDrive() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .standardizedFileURL
+        let home = base.appendingPathComponent("Home", isDirectory: true)
+        let drive = base.appendingPathComponent("Drive", isDirectory: true)
+        let realStorage = drive.appendingPathComponent("DiskSight", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: realStorage, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        try "hello".write(to: drive.appendingPathComponent("keep.txt"), atomically: true, encoding: .utf8)
+
+        let link = home.appendingPathComponent("DiskSight")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realStorage)
+        let database = try Database(databaseURL: link.appendingPathComponent("disksight.sqlite"))
+        let repository = FileRepository(database: database)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: realStorage.appendingPathComponent("disksight.sqlite").path))
+
+        XCTAssertTrue(repository.isManagedStoragePath(realStorage.appendingPathComponent("disksight.sqlite-wal").path))
+        XCTAssertTrue(repository.isManagedStoragePath(link.path))
+        XCTAssertFalse(repository.isManagedStoragePath(drive.path))
+        XCTAssertFalse(repository.isManagedStoragePath(drive.appendingPathComponent("DiskSightOther").path))
+
+        let session = try await repository.createScanSession(rootPath: drive.path)
+        let sessionId = try XCTUnwrap(session.id)
+        for await _ in FileScanner(repository: repository).scan(rootURL: drive, sessionId: sessionId) {}
+
+        let names = try await database.dbPool.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM files")
+        }
+        XCTAssertTrue(names.contains("keep.txt"))
+        XCTAssertFalse(names.contains { $0.hasPrefix("disksight.sqlite") }, "\(names)")
+    }
+
     func testPersistentStorageFailureClassificationRecognizesSQLiteIOErrors() {
         let error = DatabaseError(resultCode: .SQLITE_IOERR, message: "disk I/O error")
 
